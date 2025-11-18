@@ -37,25 +37,52 @@ def clean_document(html_content):
 
 def ingest(dry_run: bool = False):
     logger.info("Ingesting documents...")
+
     # LangGraph docs
     url = "https://python.langchain.com/docs/langgraph/"
-    loader = RecursiveUrlLoader(
-        url=url, max_depth=20, extractor=lambda x: clean_document(x)
-    )
-    docs = loader.load()
 
-    # Sort the list based on the URLs in 'metadata' -> 'source'
-    d_sorted = sorted(docs, key=lambda x: x.metadata["source"])
-    d_reversed = list(reversed(d_sorted))
+    try:
+        loader = RecursiveUrlLoader(
+            url=url, max_depth=20, extractor=lambda x: clean_document(x)
+        )
+        logger.info("Loading documents from %s (this may take a while)...", url)
+        docs = loader.load()
+
+        if not docs:
+            logger.warning("No documents were loaded from %s", url)
+            return
+
+        logger.info("Loaded %d documents", len(docs))
+
+    except Exception as e:
+        logger.error("Failed to load documents from %s: %s", url, e)
+        raise RuntimeError(f"Document ingestion failed: {e}") from e
+
+    try:
+        # Sort the list based on the URLs in 'metadata' -> 'source'
+        d_sorted = sorted(docs, key=lambda x: x.metadata.get("source", ""))
+        d_reversed = list(reversed(d_sorted))
+    except Exception as e:
+        logger.error("Failed to sort documents: %s", e)
+        raise RuntimeError(f"Document processing failed: {e}") from e
 
     if dry_run:
         print(_format_docs(d_reversed))
         return
-    # Dump the documents to 'DOCS_PATH'
-    docs_str = dumps(d_reversed)
-    with DOCS_PATH.open("w") as f:
-        f.write(docs_str)
-    logger.info("Documents ingested.")
+
+    try:
+        # Ensure parent directory exists
+        DOCS_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+        # Dump the documents to 'DOCS_PATH'
+        docs_str = dumps(d_reversed)
+        with DOCS_PATH.open("w") as f:
+            f.write(docs_str)
+        logger.info("Documents ingested successfully to %s", DOCS_PATH)
+
+    except Exception as e:
+        logger.error("Failed to write documents to %s: %s", DOCS_PATH, e)
+        raise RuntimeError(f"Failed to save documents: {e}") from e
 
 
 def _format_docs(docs):
@@ -64,15 +91,46 @@ def _format_docs(docs):
 
 @functools.lru_cache
 def load_docs() -> str:
+    """Load and return formatted documentation.
+
+    Returns:
+        str: Formatted documentation string.
+
+    Raises:
+        RuntimeError: If documents cannot be loaded or parsed.
+    """
     # Load the documents from 'DOCS_PATH'
     if not DOCS_PATH.exists():
-        logger.warning("No documents found. Ingesting documents...")
-        ingest()
-    with DOCS_PATH.open("r") as f:
-        # Suppress warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            d_reversed = loads(f.read())
+        logger.warning("No documents found at %s. Ingesting documents...", DOCS_PATH)
+        try:
+            ingest()
+        except Exception as e:
+            logger.error("Failed to ingest documents: %s", e)
+            raise RuntimeError(f"Could not load or ingest documents: {e}") from e
+
+    try:
+        with DOCS_PATH.open("r") as f:
+            # Suppress warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                content = f.read()
+
+                if not content:
+                    logger.error("Document file is empty: %s", DOCS_PATH)
+                    raise RuntimeError(f"Document file is empty: {DOCS_PATH}")
+
+                d_reversed = loads(content)
+
+    except FileNotFoundError as e:
+        logger.error("Document file not found: %s", DOCS_PATH)
+        raise RuntimeError(f"Document file not found: {DOCS_PATH}") from e
+    except Exception as e:
+        logger.error("Failed to load documents from %s: %s", DOCS_PATH, e)
+        raise RuntimeError(f"Failed to load documents: {e}") from e
 
     # Concatenate the 'page_content'
-    return _format_docs(d_reversed)
+    try:
+        return _format_docs(d_reversed)
+    except Exception as e:
+        logger.error("Failed to format documents: %s", e)
+        raise RuntimeError(f"Failed to format documents: {e}") from e

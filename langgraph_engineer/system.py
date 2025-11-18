@@ -42,13 +42,13 @@ def create_image_interpreter() -> Runnable:
     ).partial(docs=ingest.load_docs())
 
     # Multi-modal LLM
-    model = ChatOpenAI(temperature=0, model="gpt-4-vision-preview", max_tokens="1028")
+    model = ChatOpenAI(temperature=0, model="gpt-4o", max_tokens=4096)
 
     return (wrap_state | prompt | model).with_config(run_name="image_to_graph")
 
 
 # Data model
-class code(BaseModel):
+class Code(BaseModel):
     """Code output"""
 
     module_docstring: str = Field(description="Description of the problem and approach")
@@ -56,7 +56,7 @@ class code(BaseModel):
     code: str = Field(description="Code block not including import statements")
 
 
-def format_code(tools: list[code], name: str = "Junior Developer") -> BaseMessage:
+def format_code(tools: list[Code], name: str = "Junior Developer") -> BaseMessage:
     invoked = tools[0]
     return AIMessage(
         content=f'"""\n{invoked.module_docstring}\n"""\n\n{invoked.imports}\n\n{invoked.code}',
@@ -83,11 +83,11 @@ Structure the solution in three parts:
     )
 
     # LLM
-    model = ChatOpenAI(temperature=0, model="gpt-4-0125-preview").bind_tools(
-        [code], tool_choice="code"
+    model = ChatOpenAI(temperature=0, model="gpt-4-turbo").bind_tools(
+        [Code], tool_choice="code"
     )
     # Parser
-    parser_tool = PydanticToolsParser(tools=[code])
+    parser_tool = PydanticToolsParser(tools=[Code])
 
     def get_last_message(state: List[BaseMessage]) -> dict:
         return {"messages": [state[-1]]}
@@ -115,11 +115,11 @@ LangGraph. Reference the LangGraph docs below for the necessary information.
     ).partial(docs=ingest.load_docs())
 
     # LLM
-    model = ChatOpenAI(temperature=0, model="gpt-4-0125-preview").bind_tools(
-        [code], tool_choice="code"
+    model = ChatOpenAI(temperature=0, model="gpt-4-turbo").bind_tools(
+        [Code], tool_choice="code"
     )
     # Parser
-    parser_tool = PydanticToolsParser(tools=[code])
+    parser_tool = PydanticToolsParser(tools=[Code])
 
     return (format_code | prompt | model | parser_tool | format_code).with_config(
         run_name="code_generator"
@@ -145,7 +145,7 @@ def should_regenerate(state: List[BaseMessage], max_tries: int = 3) -> str:
         1 for message in state if message.name == "Code Reviewer"
     )
     if (
-        num_code_reviewer_messages == num_code_reviewer_messages
+        num_code_reviewer_messages == 0
         or num_code_reviewer_messages >= max_tries
     ):
         # Either no errors or too many attempts
@@ -169,10 +169,10 @@ Consult the following docs for the necessary information.
         ]
     ).partial(docs=ingest.load_docs())
 
-    llm = ChatOpenAI(temperature=0, model="gpt-4-0125-preview").bind_tools(
-        [code], tool_choice="code"
+    llm = ChatOpenAI(temperature=0, model="gpt-4-turbo").bind_tools(
+        [Code], tool_choice="code"
     )
-    parser = PydanticToolsParser(tools=[code])
+    parser = PydanticToolsParser(tools=[Code])
 
     def format_messages(state: List[BaseMessage]):
         # Remove any images here
